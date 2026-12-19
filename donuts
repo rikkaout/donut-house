@@ -1,0 +1,470 @@
+
+import os
+import json
+import sqlite3
+import secrets
+from datetime import datetime
+from flask import (
+    Flask, render_template_string, request,
+    redirect, url_for, session, flash, abort
+)
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(32))
+DB = os.environ.get("DATABASE_PATH", "donut_house.db")
+
+PRODUCTS = [
+    {"id": 1, "name": "Клубничный рай", "en": "STRAWBERRY DREAM",
+     "price": 189, "emoji": "🍓", "category": "Фруктовые",
+     "description": "Нежная клубничная глазурь и воздушное тесто."},
+    {"id": 2, "name": "Шоколадная бомба", "en": "CHOCOLATE BOMB",
+     "price": 219, "emoji": "🍫", "category": "Шоколадные",
+     "description": "Насыщенный шоколад и нежная начинка."},
+    {"id": 3, "name": "Ванильное облако", "en": "VANILLA CLOUD",
+     "price": 199, "emoji": "🍦", "category": "Кремовые",
+     "description": "Воздушный ванильный крем и глазурь."},
+    {"id": 4, "name": "Ягодный поцелуй", "en": "BERRY KISS",
+     "price": 229, "emoji": "🫐", "category": "Фруктовые",
+     "description": "Ягодная начинка с нежной глазурью."},
+    {"id": 5, "name": "Карамельная мечта", "en": "CARAMEL DREAM",
+     "price": 209, "emoji": "🍯", "category": "Кремовые",
+     "description": "Сливочная карамель и мягкое тесто."},
+    {"id": 6, "name": "Классический", "en": "CLASSIC SUGAR",
+     "price": 159, "emoji": "🍩", "category": "Классика",
+     "description": "Пышный пончик в сахарной глазури."},
+    {"id": 7, "name": "Орео", "en": "OREO CRUNCH",
+     "price": 249, "emoji": "🍪", "category": "Шоколадные",
+     "description": "Шоколадный крем и хрустящее печенье."},
+    {"id": 8, "name": "Фисташковый", "en": "PISTACHIO LOVE",
+     "price": 269, "emoji": "💚", "category": "Кремовые",
+     "description": "Нежный фисташковый крем."},
+]
+
+def db():
+    connection = sqlite3.connect(DB)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+def init_db():
+    with db() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                customer TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                address TEXT NOT NULL,
+                comment TEXT,
+                items TEXT NOT NULL,
+                total INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+def csrf_token():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(24)
+    return session["csrf"]
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+BASE = """
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f8e8e8">
+<meta name="description" content="DONUT HOUSE — мир красивых и вкусных пончиков.">
+<title>{{ title }} — DONUT HOUSE</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+ --pink:#e6a1b3; --rose:#c85e7e; --cream:#faf5ef;
+ --brown:#4b302b; --muted:#927d77; --white:#fff;
+}
+* {box-sizing:border-box}
+html {scroll-behavior:smooth}
+body {
+ margin:0;background:var(--cream);color:var(--brown);
+ font-family:Manrope,sans-serif;
+}
+a {color:inherit;text-decoration:none}
+button,input,textarea {font:inherit}
+button,.button {
+ border:0;background:var(--brown);color:white;
+ padding:13px 22px;border-radius:30px;cursor:pointer;
+ transition:transform .25s,background .25s;
+}
+button:hover,.button:hover {transform:translateY(-3px);background:var(--rose)}
+header {
+ position:sticky;top:0;z-index:10;background:#faf5efeF;
+ backdrop-filter:blur(15px);border-bottom:1px solid #eadbd5;
+}
+.nav {
+ max-width:1160px;margin:auto;padding:17px 24px;
+ display:flex;align-items:center;justify-content:space-between;gap:15px;
+}
+.logo {font-family:"Cormorant Garamond",serif;font-size:30px;font-weight:700;letter-spacing:1px}
+.logo span {color:var(--rose)}
+.links {display:flex;gap:24px;align-items:center;font-size:12px;font-weight:800;letter-spacing:1px;text-transform:uppercase}
+.links a:hover {color:var(--rose)}
+.container {max-width:1160px;margin:auto;padding:35px 24px}
+.hero {
+ min-height:440px;border-radius:5px;background:#f2dce0;
+ display:grid;grid-template-columns:1.1fr .9fr;overflow:hidden;
+}
+.hero-text {padding:65px 55px;display:flex;flex-direction:column;justify-content:center}
+.eyebrow {font-size:10px;letter-spacing:4px;font-weight:800;color:var(--rose)}
+h1,h2,h3 {font-family:"Cormorant Garamond",serif;font-weight:600}
+h1 {font-size:clamp(48px,7vw,88px);line-height:.91;margin:22px 0}
+h1 em {color:var(--rose);font-style:normal}
+.hero p {max-width:390px;color:#765c59;line-height:1.8;font-size:14px}
+.hero-art {
+ display:flex;align-items:center;justify-content:center;
+ background:radial-gradient(circle,#fff7f0 0 25%,#efcbd3 26% 58%,#e6b7c3 59%);
+}
+.big-donut {
+ width:245px;height:245px;border-radius:50%;
+ background:conic-gradient(#f7c2d0,#fff0cf,#9b563d,#f7c2d0);
+ display:grid;place-items:center;box-shadow:0 25px 55px #87545a44;
+ animation:float 5s ease-in-out infinite;
+}
+.big-donut:after {
+ content:"";width:85px;height:85px;border-radius:50%;
+ background:#f0d2cf;box-shadow:inset 0 8px 15px #8e5a5033;
+}
+@keyframes float {50%{transform:translateY(-13px) rotate(5deg)}}
+.section-head {display:flex;justify-content:space-between;align-items:end;margin:55px 0 22px}
+.section-head h2 {font-size:43px;margin:0}
+.products {display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.card {background:white;padding:13px;transition:transform .3s,box-shadow .3s}
+.card:hover {transform:translateY(-7px);box-shadow:0 15px 35px #583a3012}
+.product-art {
+ height:210px;display:grid;place-items:center;
+ background:linear-gradient(145deg,#f9e7e8,#f5e5d7);
+ position:relative;overflow:hidden;
+}
+.product-art span {font-size:85px;filter:drop-shadow(0 14px 12px #77504425);transition:transform .3s}
+.card:hover .product-art span {transform:scale(1.13) rotate(-8deg)}
+.product-category {font-size:9px;letter-spacing:2px;color:var(--rose);font-weight:800;margin-top:16px}
+.product-name {font-family:"Cormorant Garamond",serif;font-size:27px;margin:5px 0}
+.product-desc {font-size:11px;color:var(--muted);line-height:1.6;min-height:35px}
+.product-bottom {display:flex;align-items:center;justify-content:space-between;margin-top:15px}
+.price {font-weight:800;font-size:17px}
+.add {padding:10px 16px}
+.filters {display:flex;flex-wrap:wrap;gap:9px;margin:20px 0 30px}
+.filters a {border:1px solid #dfcbc4;padding:9px 16px;border-radius:30px;font-size:11px}
+.filters a.active,.filters a:hover {background:var(--brown);color:white}
+.panel {background:white;padding:26px;margin:15px 0}
+.row {display:flex;justify-content:space-between;align-items:center;gap:15px}
+input,textarea {
+ width:100%;padding:14px;border:1px solid #e6d9d3;
+ background:#fffdfa;border-radius:3px;margin:7px 0 15px;
+ color:var(--brown);outline:none;
+}
+input:focus,textarea:focus {border-color:var(--rose)}
+label {font-size:11px;font-weight:800;letter-spacing:1px}
+.total {font-family:"Cormorant Garamond",serif;font-size:35px}
+.notice {padding:15px;background:#f4e3e7;margin:15px 0;font-size:13px}
+footer {background:var(--brown);color:#fff0e9;padding:40px 24px;text-align:center;margin-top:60px}
+footer .logo {font-size:34px}
+.flash {background:#f4e3e7;padding:12px;margin:12px 0;font-size:13px}
+.empty {text-align:center;padding:65px 20px;background:white}
+@media(max-width:700px) {
+ .nav {padding:13px 15px;flex-wrap:wrap}
+ .logo {font-size:25px}
+ .links {width:100%;justify-content:space-between;gap:7px;font-size:10px}
+ .container {padding:23px 15px}
+ .hero {grid-template-columns:1fr}
+ .hero-text {padding:42px 25px}
+ .hero-art {min-height:220px}
+ .big-donut {width:170px;height:170px}
+ .big-donut:after {width:60px;height:60px}
+ .products {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .product-art {height:145px}
+ .product-art span {font-size:62px}
+ .card {padding:9px}
+ .product-name {font-size:22px}
+ .section-head h2 {font-size:34px}
+ .section-head {margin-top:38px}
+}
+@media(prefers-reduced-motion:reduce) {
+ *,*:before,*:after {scroll-behavior:auto!important;animation:none!important;transition:none!important}
+}
+</style>
+</head>
+<body>
+<header>
+ <nav class="nav">
+  <a class="logo" href="{{ url_for('home') }}">DONUT <span>HOUSE.</span></a>
+  <div class="links">
+   <a href="{{ url_for('home') }}">Главная</a>
+   <a href="{{ url_for('catalog') }}">Каталог</a>
+   <a href="{{ url_for('cart') }}">Корзина ({{ cart_count }})</a>
+  </div>
+ </nav>
+</header>
+<main class="container">
+ {% for message in get_flashed_messages() %}
+ <div class="flash">{{ message }}</div>
+ {% endfor %}
+ {{ content|safe }}
+</main>
+<footer>
+ <div class="logo">DONUT <span>HOUSE.</span></div>
+ <p>Маленькое удовольствие. Большой вкус.</p>
+ <small>© 2026 DONUT HOUSE · DEMO STORE</small>
+</footer>
+</body>
+</html>
+"""
+
+def page(title, template, **kwargs):
+    cart = session.get("cart", {})
+    count = sum(int(v) for v in cart.values())
+    content = render_template_string(template, **kwargs)
+    return render_template_string(
+        BASE, title=title, content=content, cart_count=count
+    )
+
+def get_cart():
+    cart = session.get("cart", {})
+    result = []
+    total = 0
+    for p in PRODUCTS:
+        quantity = int(cart.get(str(p["id"]), 0))
+        if quantity > 0:
+            item = dict(p)
+            item["quantity"] = quantity
+            item["sum"] = quantity * p["price"]
+            result.append(item)
+            total += item["sum"]
+    return result, total
+
+@app.route("/")
+def home():
+    template = """
+    <section class="hero">
+      <div class="hero-text">
+       <div class="eyebrow">FRESHLY MADE · DAILY</div>
+       <h1>GOOD MOOD.<br><em>GOOD DONUTS.</em></h1>
+       <p>Мир нежных вкусов, красивых моментов и пончиков, созданных с любовью.</p>
+       <div><a class="button" href="{{ url_for('catalog') }}">ОТКРЫТЬ МЕНЮ ↗</a></div>
+      </div>
+      <div class="hero-art"><div class="big-donut"></div></div>
+    </section>
+    <div class="section-head">
+      <div><div class="eyebrow">OUR FAVORITES</div><h2>Любимые вкусы</h2></div>
+      <a href="{{ url_for('catalog') }}">Весь каталог ↗</a>
+    </div>
+    <div class="products">
+    {% for p in products[:3] %}
+      <article class="card">
+       <div class="product-art"><span>{{ p.emoji }}</span></div>
+       <div class="product-category">{{ p.category }}</div>
+       <div class="product-name">{{ p.name }}</div>
+       <div class="product-desc">{{ p.description }}</div>
+       <div class="product-bottom">
+        <span class="price">{{ p.price }} ₽</span>
+        <form method="post" action="{{ url_for('add_to_cart', product_id=p.id) }}">
+         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+         <button class="add">+ В корзину</button>
+        </form>
+       </div>
+      </article>
+    {% endfor %}
+    </div>
+    """
+    return page("Главная", template, products=PRODUCTS)
+
+@app.route("/catalog")
+def catalog():
+    category = request.args.get("category", "Все")
+    categories = ["Все", "Фруктовые", "Шоколадные", "Кремовые", "Классика"]
+    products = [p for p in PRODUCTS if category == "Все" or p["category"] == category]
+    template = """
+    <div class="eyebrow">THE COLLECTION</div>
+    <h1 style="font-size:65px">НАШЕ <em>МЕНЮ.</em></h1>
+    <p>Выбирай то, что сделает твой день слаще.</p>
+    <div class="filters">
+    {% for c in categories %}
+      <a class="{{ 'active' if category==c else '' }}"
+       href="{{ url_for('catalog', category=c) }}">{{ c }}</a>
+    {% endfor %}
+    </div>
+    <div class="products">
+    {% for p in products %}
+      <article class="card">
+       <div class="product-art"><span>{{ p.emoji }}</span></div>
+       <div class="product-category">{{ p.en }}</div>
+       <div class="product-name">{{ p.name }}</div>
+       <div class="product-desc">{{ p.description }}</div>
+       <div class="product-bottom">
+        <span class="price">{{ p.price }} ₽</span>
+        <form method="post" action="{{ url_for('add_to_cart', product_id=p.id) }}">
+         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+         <button class="add">Добавить +</button>
+        </form>
+       </div>
+      </article>
+    {% endfor %}
+    </div>
+    """
+    return page("Каталог", template, products=products,
+                categories=categories, category=category)
+
+@app.post("/add/<int:product_id>")
+def add_to_cart(product_id):
+    if request.form.get("csrf") != session.get("csrf"):
+        abort(400)
+    if not any(p["id"] == product_id for p in PRODUCTS):
+        abort(404)
+    cart = session.get("cart", {})
+    key = str(product_id)
+    cart[key] = min(int(cart.get(key, 0)) + 1, 50)
+    session["cart"] = cart
+    flash("Пончик добавлен в корзину 🍩")
+    return redirect(request.referrer or url_for("catalog"))
+
+@app.post("/update/<int:product_id>")
+def update_cart(product_id):
+    if request.form.get("csrf") != session.get("csrf"):
+        abort(400)
+    cart = session.get("cart", {})
+    key = str(product_id)
+    quantity = int(cart.get(key, 0)) + int(request.form.get("change", 0))
+    if quantity <= 0:
+        cart.pop(key, None)
+    else:
+        cart[key] = min(quantity, 50)
+    session["cart"] = cart
+    return redirect(url_for("cart"))
+
+@app.route("/cart")
+def cart():
+    items, total = get_cart()
+    template = """
+    <div class="eyebrow">YOUR SELECTION</div>
+    <h1 style="font-size:65px">ТВОЯ <em>КОРЗИНА.</em></h1>
+    {% if not items %}
+      <div class="empty"><div style="font-size:65px">🍩</div>
+       <h2>Пока здесь пусто</h2>
+       <p>Самое время выбрать любимые пончики.</p>
+       <a class="button" href="{{ url_for('catalog') }}">В КАТАЛОГ</a>
+      </div>
+    {% else %}
+      {% for p in items %}
+      <div class="panel">
+       <div class="row">
+        <div><span style="font-size:35px">{{ p.emoji }}</span>
+         <strong>{{ p.name }}</strong><br><small>{{ p.price }} ₽ / шт.</small>
+        </div>
+        <div class="row">
+         <form method="post" action="{{ url_for('update_cart', product_id=p.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="change" value="-1">
+          <button>−</button>
+         </form>
+         <strong>{{ p.quantity }}</strong>
+         <form method="post" action="{{ url_for('update_cart', product_id=p.id) }}">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <input type="hidden" name="change" value="1">
+          <button>+</button>
+         </form>
+        </div>
+       </div>
+       <p style="text-align:right"><strong>{{ p.sum }} ₽</strong></p>
+      </div>
+      {% endfor %}
+      <div class="panel row">
+       <strong>ИТОГО</strong><span class="total">{{ total }} ₽</span>
+      </div>
+      <a class="button" href="{{ url_for('checkout') }}">ПЕРЕЙТИ К ОФОРМЛЕНИЮ →</a>
+    {% endif %}
+    """
+    return page("Корзина", template, items=items, total=total)
+
+@app.route("/checkout", methods=["GET", "POST"])
+def checkout():
+    items, total = get_cart()
+    if not items:
+        return redirect(url_for("cart"))
+    if request.method == "POST":
+        if request.form.get("csrf") != session.get("csrf"):
+            abort(400)
+        customer = request.form.get("customer", "").strip()
+        phone = request.form.get("phone", "").strip()
+        address = request.form.get("address", "").strip()
+        comment = request.form.get("comment", "").strip()
+        if not customer or not phone or not address:
+            flash("Заполни имя, телефон и адрес.")
+            return redirect(url_for("checkout"))
+        if len(customer) > 100 or len(phone) > 40 or len(address) > 300:
+            abort(400)
+        with db() as con:
+            cur = con.execute("""
+              INSERT INTO orders
+              (customer, phone, address, comment, items, total, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (
+                customer, phone, address, comment,
+                json.dumps(items, ensure_ascii=False), total,
+                datetime.now().strftime("%d.%m.%Y %H:%M")
+            ))
+            order_id = cur.lastrowid
+        session["cart"] = {}
+        return redirect(url_for("success", order_id=order_id))
+    template = """
+    <div class="eyebrow">ALMOST YOURS</div>
+    <h1 style="font-size:60px">ОФОРМЛЕНИЕ <em>ЗАКАЗА.</em></h1>
+    <div class="panel">
+      {% for p in items %}
+       <div class="row"><span>{{ p.emoji }} {{ p.name }} × {{ p.quantity }}</span>
+       <strong>{{ p.sum }} ₽</strong></div>
+      {% endfor %}
+      <hr style="border:0;border-top:1px solid #eee">
+      <div class="row"><strong>К оплате</strong><span class="total">{{ total }} ₽</span></div>
+    </div>
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label>ВАШЕ ИМЯ</label><input name="customer" maxlength="100" required placeholder="Как к вам обращаться?">
+      <label>ТЕЛЕФОН</label><input name="phone" maxlength="40" required type="tel" placeholder="+7 900 000-00-00">
+      <label>АДРЕС ДОСТАВКИ</label><input name="address" maxlength="300" required placeholder="Город, улица, дом, квартира">
+      <label>КОММЕНТАРИЙ</label><textarea name="comment" rows="3" placeholder="Пожелания к заказу"></textarea>
+      <button type="submit">ПОДТВЕРДИТЬ ЗАКАЗ · {{ total }} ₽</button>
+    </form>
+    <div class="notice">Демонстрационный магазин. Онлайн-оплата и реальная доставка не подключены.</div>
+    """
+    return page("Оформление", template, items=items, total=total)
+
+@app.route("/success/<int:order_id>")
+def success(order_id):
+    with db() as con:
+        order = con.execute(
+            "SELECT id, total FROM orders WHERE id=?", (order_id,)
+        ).fetchone()
+    if order is None:
+        abort(404)
+    template = """
+    <div class="empty">
+      <div style="font-size:65px">♡</div>
+      <div class="eyebrow">THANK YOU</div>
+      <h1 style="font-size:65px">СПАСИБО!</h1>
+      <h2>Заказ №{{ order.id }} создан.</h2>
+      <p>Сумма заказа: <strong>{{ order.total }} ₽</strong></p>
+      <p>Это демонстрация: заказ записан в базу данных, но продавцу не отправлен.</p>
+      <a class="button" href="{{ url_for('home') }}">НА ГЛАВНУЮ</a>
+    </div>
+    """
+    return page("Заказ создан", template, order=order)
+
+@app.route("/health")
+def health():
+    return {"status": "ok", "shop": "DONUT HOUSE"}
+
+init_db()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
