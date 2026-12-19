@@ -1,0 +1,19 @@
+# DONUT HOUSE 🍩
+
+Премиальный интернет-магазин пончиков.
+
+## Технологии
+- Python Flask
+- SQLite
+- Google Fonts
+- Адаптивный дизайн
+
+## Запуск
+
+pip install -r requirements.txt
+
+python app.py
+
+## Демоверсия
+
+Каталог, корзина, оформление заказов и база данных.
